@@ -63,6 +63,10 @@ enum UsageFailure: Sendable, Equatable {
     /// endpoint throttling reads, not the account being out of quota.
     /// `retryAt` is when this app will ask again.
     case rateLimited(retryAt: Date?)
+    /// The endpoint answered 429 `Backoff.pauseAfter` times in a row, so this
+    /// app stopped asking on a schedule. `retryAt` is its next check.
+    /// "Check now" asks at once.
+    case paused(retryAt: Date?)
     case network(String)
 
     var summary: String {
@@ -72,6 +76,7 @@ enum UsageFailure: Sendable, Equatable {
         case .credentialsUnreadable: "keychain unreadable"
         case .keychainDenied: "keychain locked"
         case .rateLimited: "rate limited"
+        case .paused: "paused"
         case .network(let detail): detail
         }
     }
@@ -84,17 +89,31 @@ enum UsageFailure: Sendable, Equatable {
         case .keychainDenied:
             "macOS wants your permission before this app may read this account's token. Grant it once: enter your login password and choose Always Allow."
         case .rateLimited:
-            "The usage API is throttling reads for this account — not a spent quota. Showing the last live reading."
+            "\(Self.throttledLead) Showing the last live reading."
+        case .paused:
+            Self.pausedLead
         case .network:
             "Retry — the usage API did not answer."
         }
     }
 
+    /// The first sentence of a throttled row's explanation.
+    static let throttledLead = "The usage API is throttling reads for this account — not a spent quota."
+    static let pausedLead = "The usage API throttled this account \(Backoff.pauseAfter) times in a row, "
+        + "so this app stopped asking rather than keep hitting it. Not a spent quota."
+
     var needsGrant: Bool { self == .keychainDenied }
 
+    var isPaused: Bool {
+        if case .paused = self { return true }
+        return false
+    }
+
     var retryAt: Date? {
-        if case .rateLimited(let at) = self { return at }
-        return nil
+        switch self {
+        case .rateLimited(let at), .paused(let at): at
+        default: nil
+        }
     }
 }
 
@@ -117,8 +136,12 @@ struct AccountUsage: Sendable, Equatable, Identifiable {
     /// shows nothing at all.
     var remedy: String? {
         guard let failure else { return nil }
-        guard case .rateLimited = failure else { return failure.remedy }
-        let lead = "The usage API is throttling reads for this account — not a spent quota."
+        let lead: String
+        switch failure {
+        case .rateLimited: lead = UsageFailure.throttledLead
+        case .paused: lead = UsageFailure.pausedLead
+        default: return failure.remedy
+        }
         switch origin {
         case .stale?: return "\(lead) Showing the last live reading."
         case .cache?: return "\(lead) Showing the CLI's cached reading."

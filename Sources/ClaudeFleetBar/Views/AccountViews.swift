@@ -11,6 +11,11 @@ struct AccountDetail: View {
     /// Present only where a row can act on a locked keychain item — the
     /// recommended card never shows one, since a locked row is never recommended.
     var onGrant: (() -> Void)? = nil
+    /// A paused row's one deliberate request. Rows only, like `onGrant`.
+    var onCheckNow: (() -> Void)? = nil
+    /// True while any read is in flight. The store runs one at a time, so a
+    /// click then would be dropped. The button says so and waits instead.
+    var isChecking = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -45,9 +50,7 @@ struct AccountDetail: View {
                         .foregroundStyle(Palette.tint(forUsed: 92))
                         .fixedSize(horizontal: false, vertical: true)
                     if let retryAt = failure.retryAt {
-                        Text(retryAt > now
-                             ? "Retrying in \(Format.countdown(to: retryAt, now: now))"
-                             : "Retrying on the next refresh")
+                        Text(retryLine(retryAt, paused: failure.isPaused))
                             .font(.numeric(10, .medium))
                             .foregroundStyle(Palette.subtle)
                     }
@@ -55,9 +58,23 @@ struct AccountDetail: View {
                         GrantAccessButton(action: onGrant)
                             .padding(.top, 4)
                     }
+                    if failure.isPaused, let onCheckNow {
+                        CheckNowButton(isChecking: isChecking, action: onCheckNow)
+                            .padding(.top, 4)
+                    }
                 }
             }
         }
+    }
+
+    /// When this app will ask again. A paused account is not "retrying":
+    /// it gets one quiet check, hours apart.
+    private func retryLine(_ retryAt: Date, paused: Bool) -> String {
+        guard retryAt > now else {
+            return paused ? "Checks again on the next refresh" : "Retrying on the next refresh"
+        }
+        let wait = Format.countdown(to: retryAt, now: now)
+        return paused ? "Next check in \(wait)" : "Retrying in \(wait)"
     }
 
     /// "0% headroom" was what a failed read used to say — a lie with a
@@ -147,9 +164,11 @@ struct AccountRow: View {
     let isExpanded: Bool
     let isCopied: Bool
     let exclusion: AccountExclusions.Toggle
+    let isChecking: Bool
     let onToggle: () -> Void
     let onCopy: () -> Void
     let onGrant: () -> Void
+    let onCheckNow: () -> Void
     let onExclusion: (ExclusionEditor.Change) -> Void
 
     @State private var isHovering = false
@@ -181,7 +200,8 @@ struct AccountRow: View {
 
             if isExpanded {
                 VStack(alignment: .leading, spacing: 12) {
-                    AccountDetail(usage: usage, now: now, onGrant: onGrant)
+                    AccountDetail(usage: usage, now: now, onGrant: onGrant,
+                                  onCheckNow: onCheckNow, isChecking: isChecking)
                     actions
                 }
                 .padding(.top, 10)
@@ -434,6 +454,38 @@ struct GrantAccessButton: View {
         .buttonStyle(.plain)
         .onHover { isHovering = $0 }
         .help("Opens the macOS Keychain prompt once. Enter your login password and choose Always Allow.")
+    }
+}
+
+/// A paused account's one deliberate request. Everything else leaves a
+/// paused account alone, the refresh button included.
+struct CheckNowButton: View {
+    let isChecking: Bool
+    let action: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 10, weight: .semibold))
+                Text(isChecking ? "Checking\u{2026}" : "Check now")
+                    .font(.system(size: 10, weight: .medium))
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(Palette.tint(forUsed: 0))
+            .padding(.vertical, 6)
+            .padding(.horizontal, 9)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(Palette.tint(forUsed: 0).opacity(isHovering && !isChecking ? 0.18 : 0.12))
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(isChecking)
+        .onHover { isHovering = $0 }
+        .help("Asks the usage API once, for this account only. If it is still throttled, the account stays paused.")
     }
 }
 

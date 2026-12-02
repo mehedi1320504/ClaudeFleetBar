@@ -28,23 +28,24 @@ private func reading(
 
 @Suite("Backoff")
 struct BackoffTests {
-    @Test("the first throttle waits one regular cycle, then each one doubles")
+    @Test("the first throttle waits one regular cycle, the second twice that")
     func doubles() {
         #expect(Backoff.delay(failures: 1, interval: 120) == 120)
         #expect(Backoff.delay(failures: 2, interval: 120) == 240)
-        #expect(Backoff.delay(failures: 3, interval: 120) == 480)
     }
 
-    @Test("the wait is capped, so a long outage still gets polled")
+    @Test("the wait before the pause is capped")
     func capped() {
-        #expect(Backoff.delay(failures: 8, interval: 120) == Backoff.ceiling)
-        #expect(Backoff.delay(failures: 40, interval: 900) == Backoff.ceiling)
+        #expect(Backoff.delay(failures: 2, interval: 900) == Backoff.ceiling)
     }
 
-    @Test("a server Retry-After longer than ours wins, up to an hour")
+    /// A Retry-After of two hours used to be cut to one, so the app came back
+    /// an hour before the server had said to.
+    @Test("a server Retry-After longer than ours wins in full, up to a day")
     func retryAfter() {
         #expect(Backoff.delay(failures: 1, interval: 120, retryAfter: 900) == 900)
-        #expect(Backoff.delay(failures: 1, interval: 120, retryAfter: 86_400) == Backoff.longestRetryAfter)
+        #expect(Backoff.delay(failures: 1, interval: 900, retryAfter: 7_200) == 7_200)
+        #expect(Backoff.delay(failures: 1, interval: 120, retryAfter: 864_000) == Backoff.longestRetryAfter)
     }
 
     /// The endpoint literally answers `Retry-After: 0`.

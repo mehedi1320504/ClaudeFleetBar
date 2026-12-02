@@ -24,12 +24,17 @@ countdown to each reset.
   A sixth account works the moment you create it — no config to maintain.
 - **Live 5-hour and weekly usage** with utilization rings and reset countdowns.
 - **Survives a throttled usage API.** `/api/oauth/usage` rate-limits reads per
-  account, and answers `429` with `Retry-After: 0`. A throttled account keeps its
-  last live reading — labelled with its age, still ranked, still recommended while
-  the reading is under 15 minutes old — and backs off on its own (doubling from
-  the refresh interval, capped at 10 minutes) while the other accounts refresh on
-  schedule. A 429 is the endpoint saying "not so often", not the account being
-  spent, and the board says exactly that.
+  account. A throttled account keeps its last live reading — labelled with its
+  age, still ranked, still recommended while the reading is under 15 minutes
+  old — and backs off on its own while the other accounts refresh on schedule.
+  A 429 is the endpoint saying "not so often", not the account being spent, and
+  the board says exactly that.
+- **Stops asking after three 429s in a row.** The account is then **paused**:
+  this app asks about it once after 6 hours, then after 12, then once a day, or
+  whenever you open its row and click **Check now**. The refresh button leaves
+  paused accounts alone. The pause survives a relaunch or an update. Before this,
+  an account the endpoint kept refusing was asked about once an hour forever. On
+  2026-12-02, eight accounts had been refused for up to eight days.
 - **A run order**, not just numbers: headroom is `100 − max(5h, weekly)`, ties break
   toward the lower weekly figure, since a 5-hour window refills in hours and a weekly
   one in days.
@@ -61,7 +66,9 @@ countdown to each reset.
 - **JSON export** to `~/.cache/claude-fleet-bar/usage.json` so scripts can rank
   accounts by measured headroom instead of probing blind. Each row carries its
   `origin` (`live` / `stale` / `cache`), `fetched_at`, `age_seconds`, whether it
-  is `actionable`, and `retry_at` when the API is throttling it.
+  is `actionable`, and `retry_at` when the API is throttling it. A throttled row
+  also carries `throttle`: its count of 429s in a row (`failures`), whether it
+  is `paused`, `until`, and the server's last `retry_after_seconds`.
 - **Updates itself** via [Sparkle](https://sparkle-project.org), from this repo's
   GitHub Releases. It asks before installing — an update never restarts the app
   mid-task. Each release is EdDSA-signed, and the public key is compiled into the
@@ -161,7 +168,8 @@ CLAUDE_CONFIG_DIR="$HOME/.claude-account-$(fleet-usage best)" claude
 | Read token | `SecItemCopyMatching` with keychain interaction disabled → `claudeAiOauth.accessToken`. When the keychain would have prompted (the item's `apple-tool:` partition), `/usr/bin/security find-generic-password -w` reads it instead — same tool that wrote it, so no dialog. Read-only either way |
 | Fetch usage | `GET https://api.anthropic.com/api/oauth/usage` with `Authorization: Bearer …` and `anthropic-beta: oauth-2025-04-20` — the same endpoint the CLI uses to fill its own cache |
 | Fall back | When a read fails — a 429, a network error, an expired token — keep this app's own last live reading, labelled with its age; with none, show `cachedUsageUtilization` from `.claude.json`, labelled the same way. A window whose reset has passed since the reading is dropped from the ranking: it describes a window that no longer exists |
-| Back off | A 429 puts that ONE account on a per-account backoff (one refresh cycle, doubling, capped at 10 minutes; a real `Retry-After` is honoured up to an hour). The manual refresh button ignores the backoff. Alerts never fire on a failed read — a read failure is a change in our view, not in the account |
+| Back off | A 429 puts that ONE account on a per-account backoff: one refresh cycle, then double that, capped at 10 minutes. A real `Retry-After` is honoured in full, up to a day. The manual refresh button skips this short backoff. Alerts never fire on a failed read — a read failure is a change in our view, not in the account |
+| Pause | The third 429 in a row pauses the account. It is asked again after 6 hours, then after 12, then once every 24 hours, and a success clears the count. Only that row's **Check now** asks sooner, with exactly one request. The refresh button skips paused accounts. The state is kept in the export, so a relaunch resumes it |
 
 Accounts are fetched concurrently, so one slow or broken account never holds up the board.
 

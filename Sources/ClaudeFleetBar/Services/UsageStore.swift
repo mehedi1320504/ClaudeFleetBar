@@ -44,12 +44,15 @@ final class UsageStore {
 
     /// Per-account throttle state: consecutive 429s and when to ask again.
     /// The usage endpoint limits reads per account, so one throttled account
-    /// backs off alone while the others keep refreshing on schedule.
-    private var throttle: [Account.ID: (failures: Int, until: Date)] = [:]
+    /// backs off alone while the others keep refreshing on schedule. Three in
+    /// a row pause it (see `Backoff`). Seeded from the last export, so a
+    /// relaunch or an update cannot un-pause every account at once.
+    private var throttle: [Account.ID: Throttle]
 
     init(notifier: Notifier = Notifier()) {
         self.notifier = notifier
         self.lastLive = SnapshotExporter.lastLiveReadings()
+        self.throttle = SnapshotExporter.lastThrottles()
         self.exclusions = AccountExclusions.breakdown()
         let stored = UserDefaults.standard.double(forKey: Self.intervalKey)
         self.refreshInterval = stored > 0 ? stored : 120
@@ -73,7 +76,8 @@ final class UsageStore {
         // rankers use it to decide whether the readings are fresh enough to
         // trust. Only `recommended` and `run_order`, which come from the
         // policy, change.
-        SnapshotExporter.write(usages, now: lastRefresh, excluding: AccountExclusions.current)
+        SnapshotExporter.write(usages, now: lastRefresh, throttles: throttle,
+                               excluding: AccountExclusions.current)
     }
 
     /// Idempotent: `.task` on the menu bar label can run more than once, and
@@ -148,65 +152,95 @@ final class UsageStore {
     /// Refreshes the due accounts in parallel. One slow or broken account
     /// never holds up the rest of the board.
     ///
-    /// `force` ignores per-account backoff — it is the manual refresh button,
-    /// where the operator has decided one more request is worth it.
+    /// `force` ignores the short per-account backoff. It is the manual refresh
+    /// button, where the operator has decided one more request is worth it.
+    /// It does not wake a paused account. That takes the account's own
+    /// "Check now", so one click does not also spend a request on every
+    /// account the endpoint has been refusing.
     func refresh(force: Bool) async {
         guard !isRefreshing else { return }
         isRefreshing = true
         defer { isRefreshing = false }
 
         let accounts = AccountDiscovery.discover()
-        let api = self.api
         let now = Date()
         let due = accounts.filter { account in
-            force || (throttle[account.id].map { $0.until <= now } ?? true)
+            throttle[account.id]?.allowsRequest(now: now, force: force) ?? true
         }
 
-        let fetched = await withTaskGroup(of: (Account.ID, Fetch).self) { group in
-            for (index, account) in due.enumerated() {
+        let fetched = await Self.fetch(due, api: api)
+        let rows = accounts.map { settle($0, fetched[$0.id], now: now) }
+        let stamp = Date()
+        lastRefresh = stamp
+        publish(rows, at: stamp)
+    }
+
+    /// Exactly one request, for one account, now. This is a paused row's
+    /// "Check now", and the only way to ask a paused account before its next
+    /// scheduled check. A 429 keeps it paused and pushes that check out.
+    func checkNow(_ account: Account) async {
+        guard !isRefreshing else { return }
+        isRefreshing = true
+        defer { isRefreshing = false }
+
+        let now = Date()
+        let row = settle(account, await Self.resolve(account, api: api), now: now)
+        // The other rows were not read again, so the export keeps the last
+        // refresh's time. claude-fleet judges every row's freshness by it.
+        publish(usages.filter { $0.id != account.id } + [row], at: lastRefresh ?? now)
+    }
+
+    /// Reads the given accounts in parallel.
+    private nonisolated static func fetch(_ accounts: [Account], api: UsageAPI) async -> [Account.ID: Fetch] {
+        await withTaskGroup(of: (Account.ID, Fetch).self) { group in
+            for (index, account) in accounts.enumerated() {
                 group.addTask {
-                    // Stagger, so five identical requests do not land at the
+                    // Stagger, so identical requests do not land at the
                     // edge in the same instant.
                     try? await Task.sleep(for: .milliseconds(200 * index))
-                    return (account.id, await Self.resolve(account, api: api))
+                    return (account.id, await resolve(account, api: api))
                 }
             }
             var out: [Account.ID: Fetch] = [:]
             for await (id, fetch) in group { out[id] = fetch }
             return out
         }
+    }
 
-        var rows: [AccountUsage] = []
-        for account in accounts {
-            switch fetched[account.id] {
-            case .live(let usage)?:
-                lastLive[account.id] = .init(fiveHour: usage.fiveHour, sevenDay: usage.sevenDay,
-                                             plan: usage.plan, at: now)
-                throttle[account.id] = nil
-                rows.append(usage)
-            case .throttled(let retryAfter)?:
-                let failures = (throttle[account.id]?.failures ?? 0) + 1
-                let wait = Backoff.delay(failures: failures, interval: refreshInterval, retryAfter: retryAfter)
-                let until = now.addingTimeInterval(wait)
-                throttle[account.id] = (failures, until)
-                rows.append(degraded(account, failure: .rateLimited(retryAt: until)))
-            case .failed(let failure)?:
-                // A plain network or credential failure retries on the next tick.
-                rows.append(degraded(account, failure: failure))
-            case nil:
-                // Still inside this account's backoff; nothing was asked.
-                rows.append(degraded(account, failure: .rateLimited(retryAt: throttle[account.id]?.until)))
-            }
+    /// Turns what one account's fetch came back as into its row, and
+    /// updates the last-live and throttle state the next refresh reads.
+    /// `nil` means nothing was asked.
+    private func settle(_ account: Account, _ fetch: Fetch?, now: Date) -> AccountUsage {
+        switch fetch {
+        case .live(let usage)?:
+            lastLive[account.id] = .init(fiveHour: usage.fiveHour, sevenDay: usage.sevenDay,
+                                         plan: usage.plan, at: now)
+            throttle[account.id] = nil
+            return usage
+        case .throttled(let retryAfter)?:
+            let next = Throttle.after(throttle[account.id], now: now,
+                                      interval: refreshInterval, retryAfter: retryAfter)
+            throttle[account.id] = next
+            return degraded(account, failure: next.failure)
+        case .failed(let failure)?:
+            // A plain network or credential failure retries on the next tick.
+            // It says nothing about the throttle, so the count stands.
+            return degraded(account, failure: failure)
+        case nil:
+            // Inside this account's backoff or pause.
+            return degraded(account, failure: throttle[account.id]?.failure ?? .rateLimited(retryAt: nil))
         }
+    }
 
+    /// Shows a new set of rows and exports them, stamped `at`.
+    private func publish(_ rows: [AccountUsage], at stamp: Date) {
         let ordered = rows.sorted { $0.account.label < $1.account.label }
         let previous = usages
         usages = ordered
-        lastRefresh = .now
         // One read of the policy for the board, the export and the alerts,
         // so the three cannot disagree about the same refresh.
         reloadExclusions()
-        SnapshotExporter.write(ordered, excluding: exclusions?.all)
+        SnapshotExporter.write(ordered, now: stamp, throttles: throttle, excluding: exclusions?.all)
         notifier.reportTransitions(from: previous, to: ordered, excluding: exclusions?.all)
     }
 
