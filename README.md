@@ -124,6 +124,20 @@ dialog the app ever raises, and only when clicked.
 To start it at login: System Settings → General → Login Items → add
 `dist/ClaudeFleetBar.app`.
 
+## Checking the layout
+
+A menu bar popover cannot be screenshotted from a script, so the panel's views
+can be drawn offscreen instead:
+
+```sh
+FLEETBAR_SNAPSHOTS=/tmp/fleetbar-snapshots swift test --filter SnapshotTests
+```
+
+That writes PNGs of the settings popover, in dark and light, and of a paused
+account's row. It also fails if anything in the settings popover is wider than
+the popover. That is how the clipped popover in 1.1.6 and earlier was caught. It
+needs a window server, so a plain `swift test` skips it.
+
 ## Releasing
 
 ```sh
