@@ -122,7 +122,7 @@ struct FleetBoardView: View {
                 Image(systemName: "arrow.clockwise").font(.system(size: 11, weight: .semibold))
             }
             .buttonStyle(.plain)
-            .help("Refresh now")
+            .help("Refresh now. A paused account is left alone. Open its row to check it.")
         }
     }
 
@@ -177,9 +177,11 @@ struct FleetBoardView: View {
                             isExpanded: expandedID == row.usage.id,
                             isCopied: copiedID == row.usage.id,
                             exclusion: exclusionToggle(for: row.usage.account),
+                            isChecking: store.isRefreshing,
                             onToggle: { toggle(row.usage) },
                             onCopy: { copy(row.usage) },
                             onGrant: { grant(row.usage) },
+                            onCheckNow: { checkNow(row.usage) },
                             onExclusion: { setExclusion($0, for: row.usage.account) }
                         )
                         if index < rows.count - 1 {
@@ -247,6 +249,11 @@ struct FleetBoardView: View {
     /// Raises the Keychain dialog for one account, because the operator asked.
     private func grant(_ usage: AccountUsage) {
         Task { await store.grantKeychainAccess(usage.account) }
+    }
+
+    /// One request for one paused account, because the operator asked.
+    private func checkNow(_ usage: AccountUsage) {
+        Task { await store.checkNow(usage.account) }
     }
 
     private func exclusionToggle(for account: Account) -> AccountExclusions.Toggle {
