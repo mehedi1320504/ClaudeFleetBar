@@ -6,6 +6,16 @@
     <description>Updates for Claude Fleet Bar</description>
     <language>en</language>
     <item>
+      <title>1.1.7</title>
+      <pubDate>Wed, 02 Dec 2026 05:17:56 +0000</pubDate>
+      <sparkle:version>17</sparkle:version>
+      <sparkle:shortVersionString>1.1.7</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <link>https://github.com/mehedi1320504/ClaudeFleetBar/releases/tag/v1.1.7</link>
+      <description>See https://github.com/mehedi1320504/ClaudeFleetBar/releases/tag/v1.1.7</description>
+      <enclosure url="https://github.com/mehedi1320504/ClaudeFleetBar/releases/download/v1.1.7/ClaudeFleetBar.zip" length="1563931" type="application/octet-stream" sparkle:edSignature="9CwgkKU1DRuBf8S6hYSl5esMLsx7diDT+sioDL0+NpLw9ZorJqzOKacmKlQ3IeSah49Q7EZnpTKUCFQtdN0EBw==" />
+    </item>
+    <item>
       <title>1.1.6</title>
       <pubDate>Wed, 02 Dec 2026 05:07:10 +0000</pubDate>
       <sparkle:version>16</sparkle:version>
