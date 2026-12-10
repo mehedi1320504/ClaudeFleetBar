@@ -65,10 +65,46 @@ struct SnapshotTests {
         for open in [true, false] {
             let row = AccountRow(usage: usage, rank: nil, allowsLaunchCommand: true, now: now,
                                  isExpanded: open, isCopied: false, exclusion: .activate,
-                                 isChecking: false, onToggle: {}, onCopy: {}, onGrant: {},
-                                 onCheckNow: {}, onExclusion: { _ in })
+                                 isChecking: false, isBusy: false, onToggle: {}, onCopy: {},
+                                 onGrant: {}, onCheckNow: {}, onExclusion: { _ in })
                 .padding(14)
             try write(row, width: 380, scheme: .dark, as: "paused-row-\(open ? "open" : "closed").png")
+        }
+    }
+
+    /// Every account offers "Check now", not just a paused one: the top card,
+    /// an open live row, an open excluded row, and one mid-check.
+    @Test("check now on a live account, the top card and an excluded row")
+    func checkNowEverywhere() throws {
+        let now = Date()
+        let account = Account(configDir: "/tmp/.claude-account-f", label: "f",
+                              email: "mehran.siddique@example-foundation.com", displayName: nil)
+        let usage = AccountUsage(
+            account: account,
+            fiveHour: UsageWindow(utilization: 22, resetsAt: now.addingTimeInterval(6300)),
+            sevenDay: UsageWindow(utilization: 36, resetsAt: now.addingTimeInterval(5 * 86_400)),
+            origin: .live, failure: nil, plan: "team"
+        )
+        let card = RecommendedCard(usage: usage, now: now, isCopied: false, exclusion: .exclude,
+                                   isChecking: false, isBusy: false, onCopy: {}, onCheckNow: {},
+                                   onExclusion: { _ in })
+            .padding(14)
+        try write(card, width: 380, scheme: .dark, as: "check-now-card.png")
+        try write(card, width: 380, scheme: .light, as: "check-now-card-light.png")
+
+        let cases: [(String, AccountExclusions.Toggle, Bool, Bool)] = [
+            ("live", .exclude, false, false),
+            ("excluded", .activate, false, false),
+            ("checking", .exclude, true, true),
+            ("busy", .exclude, false, true),
+        ]
+        for (name, exclusion, checking, busy) in cases {
+            let row = AccountRow(usage: usage, rank: 2, allowsLaunchCommand: exclusion == .exclude,
+                                 now: now, isExpanded: true, isCopied: false, exclusion: exclusion,
+                                 isChecking: checking, isBusy: busy, onToggle: {}, onCopy: {},
+                                 onGrant: {}, onCheckNow: {}, onExclusion: { _ in })
+                .padding(14)
+            try write(row, width: 380, scheme: .dark, as: "check-now-row-\(name).png")
         }
     }
 

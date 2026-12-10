@@ -70,7 +70,10 @@ struct FleetBoardView: View {
                     RecommendedCard(usage: best, now: now,
                                     isCopied: copiedID == best.id,
                                     exclusion: exclusionToggle(for: best.account),
+                                    isChecking: store.checkingID == best.id,
+                                    isBusy: store.isRefreshing,
                                     onCopy: { copy(best) },
+                                    onCheckNow: { checkNow(best) },
                                     onExclusion: { setExclusion($0, for: best.account) })
                     rest(excluding: best, policy: exclusions)
                 } else {
@@ -177,7 +180,8 @@ struct FleetBoardView: View {
                             isExpanded: expandedID == row.usage.id,
                             isCopied: copiedID == row.usage.id,
                             exclusion: exclusionToggle(for: row.usage.account),
-                            isChecking: store.isRefreshing,
+                            isChecking: store.checkingID == row.usage.id,
+                            isBusy: store.isRefreshing,
                             onToggle: { toggle(row.usage) },
                             onCopy: { copy(row.usage) },
                             onGrant: { grant(row.usage) },
@@ -251,7 +255,7 @@ struct FleetBoardView: View {
         Task { await store.grantKeychainAccess(usage.account) }
     }
 
-    /// One request for one paused account, because the operator asked.
+    /// One request for one account, because the operator asked.
     private func checkNow(_ usage: AccountUsage) {
         Task { await store.checkNow(usage.account) }
     }

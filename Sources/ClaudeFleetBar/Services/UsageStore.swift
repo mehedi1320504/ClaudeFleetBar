@@ -8,6 +8,9 @@ final class UsageStore {
     private(set) var usages: [AccountUsage] = []
     private(set) var lastRefresh: Date?
     private(set) var isRefreshing = false
+    /// The account a "Check now" is reading, so only that account's button
+    /// says "Checking…". The rest wait, since a read is already in flight.
+    private(set) var checkingID: Account.ID?
 
     /// The exclusion policy by source, or nil when it cannot be read, in
     /// which case nothing is recommended. Re-read on every refresh, on every
@@ -175,13 +178,18 @@ final class UsageStore {
         publish(rows, at: stamp)
     }
 
-    /// Exactly one request, for one account, now. This is a paused row's
+    /// Exactly one request, for one account, now. This is every account's
     /// "Check now", and the only way to ask a paused account before its next
-    /// scheduled check. A 429 keeps it paused and pushes that check out.
+    /// scheduled check. A 429 counts like any other: it backs the account
+    /// off, or keeps a paused one paused and pushes its next check out.
     func checkNow(_ account: Account) async {
         guard !isRefreshing else { return }
         isRefreshing = true
-        defer { isRefreshing = false }
+        checkingID = account.id
+        defer {
+            isRefreshing = false
+            checkingID = nil
+        }
 
         let now = Date()
         let row = settle(account, await Self.resolve(account, api: api), now: now)

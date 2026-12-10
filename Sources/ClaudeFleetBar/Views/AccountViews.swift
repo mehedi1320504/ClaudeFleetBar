@@ -11,11 +11,15 @@ struct AccountDetail: View {
     /// Present only where a row can act on a locked keychain item — the
     /// recommended card never shows one, since a locked row is never recommended.
     var onGrant: (() -> Void)? = nil
-    /// A paused row's one deliberate request. Rows only, like `onGrant`.
+    /// A paused row's one deliberate request, drawn here under the reason it
+    /// is paused. Rows only, like `onGrant`. Every other account offers the
+    /// same action beside its launch command instead.
     var onCheckNow: (() -> Void)? = nil
-    /// True while any read is in flight. The store runs one at a time, so a
-    /// click then would be dropped. The button says so and waits instead.
+    /// True while this account's own "Check now" read is in flight.
     var isChecking = false
+    /// True while any read is in flight. The store runs one at a time, so a
+    /// click then would be dropped. The button waits instead.
+    var isBusy = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -59,7 +63,7 @@ struct AccountDetail: View {
                             .padding(.top, 4)
                     }
                     if failure.isPaused, let onCheckNow {
-                        CheckNowButton(isChecking: isChecking, action: onCheckNow)
+                        CheckNowButton(isChecking: isChecking, isBusy: isBusy, action: onCheckNow)
                             .padding(.top, 4)
                     }
                 }
@@ -91,7 +95,10 @@ struct RecommendedCard: View {
     let now: Date
     let isCopied: Bool
     let exclusion: AccountExclusions.Toggle
+    let isChecking: Bool
+    let isBusy: Bool
     let onCopy: () -> Void
+    let onCheckNow: () -> Void
     let onExclusion: (ExclusionEditor.Change) -> Void
 
     var body: some View {
@@ -109,6 +116,7 @@ struct RecommendedCard: View {
 
             HStack(spacing: 6) {
                 CopyCommandButton(account: usage.account, isCopied: isCopied, action: onCopy)
+                CheckNowButton(style: .compact, isChecking: isChecking, isBusy: isBusy, action: onCheckNow)
                 if exclusion == .exclude {
                     ExclusionButton(change: .exclude) { onExclusion(.exclude) }
                 }
@@ -164,7 +172,10 @@ struct AccountRow: View {
     let isExpanded: Bool
     let isCopied: Bool
     let exclusion: AccountExclusions.Toggle
+    /// This account's own "Check now" read is in flight.
     let isChecking: Bool
+    /// Some read is in flight, so a click would be dropped.
+    let isBusy: Bool
     let onToggle: () -> Void
     let onCopy: () -> Void
     let onGrant: () -> Void
@@ -201,7 +212,7 @@ struct AccountRow: View {
             if isExpanded {
                 VStack(alignment: .leading, spacing: 12) {
                     AccountDetail(usage: usage, now: now, onGrant: onGrant,
-                                  onCheckNow: onCheckNow, isChecking: isChecking)
+                                  onCheckNow: onCheckNow, isChecking: isChecking, isBusy: isBusy)
                     actions
                 }
                 .padding(.top, 10)
@@ -221,7 +232,7 @@ struct AccountRow: View {
     }
 
     /// What the open row offers. An excluded row has no launch command, so
-    /// its Activate button takes the whole width.
+    /// its Activate button takes what width Check now leaves.
     @ViewBuilder
     private var actions: some View {
         switch exclusion {
@@ -230,16 +241,35 @@ struct AccountRow: View {
                 if allowsLaunchCommand {
                     CopyCommandButton(account: usage.account, isCopied: isCopied, action: onCopy)
                 }
+                checkNow
                 ExclusionButton(change: .exclude) { onExclusion(.exclude) }
             }
         case .activate:
-            ExclusionButton(change: .activate) { onExclusion(.activate) }
-        case .locked(let lock):
-            ExclusionLockNote(lock: lock)
-        case .unavailable:
-            if allowsLaunchCommand {
-                CopyCommandButton(account: usage.account, isCopied: isCopied, action: onCopy)
+            HStack(spacing: 6) {
+                ExclusionButton(change: .activate) { onExclusion(.activate) }
+                checkNow
             }
+        case .locked(let lock):
+            VStack(alignment: .leading, spacing: 8) {
+                ExclusionLockNote(lock: lock)
+                checkNow
+            }
+        case .unavailable:
+            HStack(spacing: 6) {
+                if allowsLaunchCommand {
+                    CopyCommandButton(account: usage.account, isCopied: isCopied, action: onCopy)
+                }
+                checkNow
+            }
+        }
+    }
+
+    /// Every account can be read on demand. A paused one already shows the
+    /// full-width button under the reason it is paused, so it gets no second.
+    @ViewBuilder
+    private var checkNow: some View {
+        if usage.failure?.isPaused != true {
+            CheckNowButton(style: .compact, isChecking: isChecking, isBusy: isBusy, action: onCheckNow)
         }
     }
 
@@ -351,8 +381,20 @@ struct CopyCommandButton: View {
             HStack(spacing: 6) {
                 Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
                     .font(.system(size: 10, weight: .semibold))
-                Text(isCopied ? "Copied" : "Copy launch command")
-                    .font(.system(size: 10, weight: .medium))
+                // The top card's padding leaves less room than a row, and with
+                // Check now beside it the full label wrapped onto two lines.
+                Group {
+                    if isCopied {
+                        Text("Copied")
+                    } else {
+                        ViewThatFits(in: .horizontal) {
+                            Text("Copy launch command")
+                            Text("Copy command")
+                        }
+                    }
+                }
+                .font(.system(size: 10, weight: .medium))
+                .lineLimit(1)
                 Spacer(minLength: 0)
             }
             .foregroundStyle(isCopied ? Palette.tint(forUsed: 0) : Palette.subtle)
@@ -457,10 +499,21 @@ struct GrantAccessButton: View {
     }
 }
 
-/// A paused account's one deliberate request. Everything else leaves a
-/// paused account alone, the refresh button included.
+/// Reads one account's usage now, because the operator asked.
+///
+/// On a paused account it is the row's main action, full width and tinted:
+/// everything else leaves a paused account alone, the refresh button
+/// included. On every other account it is a plain secondary action beside
+/// the launch command.
 struct CheckNowButton: View {
+    enum Style { case prominent, compact }
+
+    var style: Style = .prominent
+    /// This account's own read is in flight.
     let isChecking: Bool
+    /// Some read is in flight. The store runs one at a time and would drop
+    /// the click, so the button waits instead.
+    let isBusy: Bool
     let action: () -> Void
 
     @State private var isHovering = false
@@ -472,20 +525,30 @@ struct CheckNowButton: View {
                     .font(.system(size: 10, weight: .semibold))
                 Text(isChecking ? "Checking\u{2026}" : "Check now")
                     .font(.system(size: 10, weight: .medium))
-                Spacer(minLength: 0)
+                if style == .prominent { Spacer(minLength: 0) }
             }
-            .foregroundStyle(Palette.tint(forUsed: 0))
+            .foregroundStyle(style == .prominent ? Palette.tint(forUsed: 0) : Palette.subtle)
             .padding(.vertical, 6)
             .padding(.horizontal, 9)
             .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(Palette.tint(forUsed: 0).opacity(isHovering && !isChecking ? 0.18 : 0.12))
+                RoundedRectangle(cornerRadius: 7, style: .continuous).fill(fill)
             )
         }
         .buttonStyle(.plain)
-        .disabled(isChecking)
+        // Beside the launch command it keeps its own width, like Exclude.
+        .fixedSize(horizontal: style == .compact, vertical: false)
+        .disabled(isBusy)
         .onHover { isHovering = $0 }
-        .help("Asks the usage API once, for this account only. If it is still throttled, the account stays paused.")
+        .help(style == .prominent
+              ? "Asks the usage API once, for this account only. If it is still throttled, the account stays paused."
+              : "Reads this account's usage now, with one request to the usage API for this account only. A throttled answer counts toward its backoff, like a scheduled read.")
+    }
+
+    private var fill: Color {
+        let lit = isHovering && !isBusy
+        return style == .prominent
+            ? Palette.tint(forUsed: 0).opacity(lit ? 0.18 : 0.12)
+            : Color.primary.opacity(lit ? 0.09 : 0.05)
     }
 }
 

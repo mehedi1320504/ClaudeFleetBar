@@ -35,6 +35,10 @@ countdown to each reset.
   paused accounts alone. The pause survives a relaunch or an update. Before this,
   an account the endpoint kept refusing was asked about once an hour forever. On
   2026-12-02, eight accounts had been refused for up to eight days.
+- **Check any account on demand.** Open its row, or look at the top card, and
+  click **Check now**. That sends one request, for that account only, without
+  waiting for the next refresh. A throttled answer counts toward the account's
+  backoff, the same as a scheduled read.
 - **A run order**, not just numbers: headroom is `100 − max(5h, weekly)`, ties break
   toward the lower weekly figure, since a 5-hour window refills in hours and a weekly
   one in days.
